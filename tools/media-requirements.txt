@@ -1,0 +1,16 @@
+# Resolve the extractor and its plugins together when updating yt-dlp.
+brotli==1.2.1 ; implementation_name == 'cpython' and sys_platform != 'ios'
+brotlicffi==1.2.1.0 ; implementation_name != 'cpython'
+certifi==2026.11.20
+cffi==2.1.1
+charset-normalizer==3.5.3
+curl-cffi==0.17.0 ; implementation_name == 'cpython'
+idna==3.20
+mutagen==1.48.1
+pycparser==3.12 ; implementation_name != 'PyPy'
+pycryptodomex==3.24.2
+requests==2.34.2
+urllib3==2.8.0
+websockets==17.4
+yt-dlp[default,curl-cffi]==2026.11.23
+yt-dlp-ejs==0.8.0

@@ -1,4 +1,5 @@
 .DS_Store
 .venv/
+.media-venv/
 .cookies.txt
 cookies.txt

@@ -3,15 +3,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import {fileURLToPath} from 'node:url';
 import {execFileSync} from 'node:child_process';
 import merge from '../lib/merge-media.js';
+import mediaTools from '../lib/media-tools.js';
 
 test('actual remux produces an MP4 containing both video and audio, sharing duplicate work', async t=>{
- const localPython=fileURLToPath(new URL('../.venv/bin/python',import.meta.url));
  let ffmpeg;
- try {ffmpeg=execFileSync(localPython,['-c','import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())'],{encoding:'utf8'}).trim();}catch{t.skip('Local media verification requires imageio-ffmpeg');return;}
- process.env.PYTHON=localPython;
+ try {ffmpeg=await mediaTools.ffmpegPath();}catch(error){if(process.env.RENDER==='true')throw error;t.skip('Local media verification requires FFmpeg');return;}
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'muse-merge-test-'));
  try {
   const v=path.join(dir,'v.mp4'),a=path.join(dir,'a.m4a');

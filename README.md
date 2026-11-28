@@ -41,9 +41,14 @@ npm test
 Render Web Service 可使用：
 
 ```text
-Build Command: python3 -m pip install --upgrade "yt-dlp[default,curl-cffi]" "imageio-ffmpeg==0.6.0"
+Build Command: timeout --kill-after=5s 45s npm run build
 Start Command: node server.js
+Health Check Path: /api/health
 ```
+
+构建用 Python 3.11+ 和 pip 22.3+ 将固定版本的提取器装进 `.media-venv`。Render 复用构建缓存里的 wheel，同一依赖版本可离线安装。构建复用系统 FFmpeg，并执行回归测试。新进程确认 yt-dlp 和 FFmpeg 都能运行后才监听端口。收到停机信号后，旧进程最多等待 25 秒让已接收的 HTTP 请求结束。
+
+从触发发布开始计时，确认公网 `/api/health` 返回目标 `revision` 及 `ffmpeg: "ready"`，再走一次提取和媒体字节读取。目标是 120 秒内可用。新部署未通过就绪检查时，Render 保持上一版接流。调试部署故障时，先看构建日志，再核对服务设置中的 Build Command 和 Health Check Path。
 
 环境变量：
 
@@ -81,7 +86,7 @@ B 站分享短链接会先展开再调用专用解析；多 P 链接保留页码
 
 第三方服务仍有独立限流，不能作为全部平台的唯一提取器。平台验收须使用真实链接并读取媒体字节，最终以可保存、可播放文件为准。
 
-音画分离的 MP4/M4A 会额外生成“完整视频 MP4（含声音）”保存项。`/api/download?url=...&audio=...` 经相同公网 DNS/重定向校验取回两轨，再用 FFmpeg 仅合并封装；不会把远程地址直接交给 FFmpeg。最多同时合并两个任务，每个任务源文件总量不超过 256 MiB，成品缓存 5 分钟，最多保留 3 个已完成任务。普通完整 MP4 继续走原有流式下载。`imageio-ffmpeg==0.6.0` 为新增必要媒体依赖；旧 Render 后台构建命令未更新时，首次合并会从 PyPI 安装该固定版本。
+音画分离的 MP4/M4A 会额外生成“完整视频 MP4（含声音）”保存项。`/api/download?url=...&audio=...` 经相同公网 DNS/重定向校验取回两轨，再用 FFmpeg 仅合并封装；不会把远程地址直接交给 FFmpeg。最多同时合并两个任务，每个任务源文件总量不超过 256 MiB，成品缓存 5 分钟，最多保留 3 个已完成任务。普通完整 MP4 继续走原有流式下载。本地合并需要系统 FFmpeg 或已安装 `imageio-ffmpeg` 的 Python 环境。
 
 合并下载可先追加 `prepare=1` 启动准备，再用 `prepare=status` 查询 `preparing/ready/failed` 和阶段文字。查询不存在或已经过期的任务时，会提示重新开始。准备完成后以原 URL 保存文件，避免一个长连接一直等待合并。音画两轨共用 95 秒读取时限，按 4 MiB 的 HTTP Range 分段读取，检查范围、长度和资源版本，并验证公网 DNS 和重定向目标。
 

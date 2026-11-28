@@ -8,6 +8,7 @@ const crypto = require("crypto");
 const { Transform, pipeline } = require("stream");
 const { pipeline: pipelineAsync } = require("stream/promises");
 const { mergedFile, prepareMergedFile, getMergedPreparation } = require("./lib/merge-media.js");
+const { getYtDlpCommand, checkMediaTools } = require("./lib/media-tools.js");
 const { waitWithin, chooseFallback, hasCompleteVideo } = require("./lib/extraction-budget.js");
 const { execFile } = require("child_process");
 const { extractPublicPlatform } = require("./lib/public-platforms.js");
@@ -37,6 +38,8 @@ const browserUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleW
 let runtimeCookiePath = "";
 const parseCache = new Map();
 const parseInFlight = new Map();
+let mediaToolsReady = false;
+let draining = false;
 
 function resolveDownloadLimit(rawValue) {
   const parsed = Number(rawValue);
@@ -248,31 +251,6 @@ function getMediaKind(ext) {
   if (audio.has(ext)) return "音频";
   if (video.has(ext)) return "视频";
   return "网页";
-}
-
-function findExecutable(name, extraPath) {
-  const candidates = [];
-  if (extraPath) candidates.push(extraPath);
-  candidates.push(path.join(__dirname, ".venv", "bin", name));
-  if (process.env.HOME) candidates.push(path.join(process.env.HOME, ".local", "bin", name));
-  candidates.push(path.join("/opt", "render", ".local", "bin", name));
-  const pathParts = (process.env.PATH || "").split(path.delimiter);
-  for (const part of pathParts) {
-    if (part) candidates.push(path.join(part, name));
-  }
-
-  return candidates.find((candidate) => {
-    try {
-      fs.accessSync(candidate, fs.constants.X_OK);
-      return true;
-    } catch {
-      return false;
-    }
-  }) || "";
-}
-
-function getYtDlpPath() {
-  return findExecutable("yt-dlp", process.env.YTDLP_PATH);
 }
 
 function getCookieFilePath() {
@@ -638,12 +616,12 @@ function runJsonCommand(executable, args, timeoutMs, signal) {
 }
 
 function runYtDlp(cleanUrl, signal) {
-  const ytdlp = getYtDlpPath();
+  const ytdlp = getYtDlpCommand();
   if (!ytdlp) {
     return Promise.resolve(null);
   }
 
-  return runJsonCommand(ytdlp, buildYtDlpArgs(cleanUrl), extractorTimeoutMs, signal);
+  return runJsonCommand(ytdlp.executable, [...ytdlp.args, ...buildYtDlpArgs(cleanUrl)], extractorTimeoutMs, signal);
 }
 
 function extractBilibiliId(cleanUrl) {
@@ -1637,19 +1615,27 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  if (parsedReqUrl.pathname.startsWith("/api/")) {
-    applyCors(req, res);
-    if (req.method === "OPTIONS") {
-      res.writeHead(204, { "Cache-Control": "no-store" });
-      res.end();
-      return;
-    }
+  const isApiRequest = parsedReqUrl.pathname.startsWith("/api/");
+  if (isApiRequest) applyCors(req, res);
+
+  if (draining) {
+    res.setHeader("Connection", "close");
+    res.setHeader("Retry-After", "1");
+    sendJson(res, 503, { status: "draining", error: "服务正在切换版本，请稍后重试。" });
+    return;
+  }
+
+  if (isApiRequest && req.method === "OPTIONS") {
+    res.writeHead(204, { "Cache-Control": "no-store" });
+    res.end();
+    return;
   }
 
   if (req.method === "GET" && parsedReqUrl.pathname === "/api/health") {
     sendJson(res, 200, {
       status: "ok",
-      extractor: getYtDlpPath() ? "yt-dlp" : "not-configured",
+      extractor: (mediaToolsReady || getYtDlpCommand()) ? "yt-dlp" : "not-configured",
+      ...(mediaToolsReady ? { ffmpeg: "ready" } : {}),
       node: process.version,
       uptimeSeconds: Math.round(process.uptime()),
       revision: process.env.RENDER_GIT_COMMIT || process.env.COMMIT_REF || "local"
@@ -1798,9 +1784,40 @@ const server = http.createServer((req, res) => {
   });
 });
 
-if (require.main === module) {
+function drainService() {
+  if (draining) return;
+  draining = true;
+  console.log("Service stopping, draining active HTTP requests");
+  server.close(error => {
+    if (error) {
+      console.error(`Service shutdown failed: ${error.code || "close error"}`);
+      process.exitCode = 1;
+    }
+  });
+  // Render's default SIGTERM grace period is 30 seconds.
+  setTimeout(() => {
+    console.error("Service shutdown deadline reached");
+    server.closeAllConnections();
+    process.exit(1);
+  }, 25000).unref();
+}
+
+async function startService() {
+  if (process.env.RENDER === "true") {
+    await checkMediaTools();
+    mediaToolsReady = true;
+  }
   server.listen(port, host, () => {
-    console.log(`Inspiration Link Studio is running at http://${host}:${port}`);
+    process.on("SIGTERM", drainService);
+    process.on("SIGINT", drainService);
+    console.log(`Inspiration Link Studio is running at http://${host}:${server.address().port}`);
+  });
+}
+
+if (require.main === module) {
+  startService().catch(error => {
+    console.error(`Startup failed: ${error.message}`);
+    process.exitCode = 1;
   });
 }
 
