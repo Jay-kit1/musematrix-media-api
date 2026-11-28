@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -70,6 +70,24 @@ test("a Render release with a broken FFmpeg dependency never opens the HTTP port
   assert.equal(event, "exit");
   assert.equal(code, 1);
   assert.match(service.output(), /Startup failed: FFmpeg/);
+});
+
+test("a packaged extractor is checked at boot without loading its full CLI", async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "muse-bundled-probe-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const bin = path.join(dir, ".media-venv", "bin");
+  const lib = path.join(dir, "lib");
+  const ffmpeg = path.join(dir, "ffmpeg");
+  await Promise.all([mkdir(bin, { recursive: true }), mkdir(lib)]);
+  await Promise.all([
+    copyFile(new URL("../lib/media-tools.js", import.meta.url), path.join(lib, "media-tools.js")),
+    writeFile(path.join(bin, "python"), '#!/bin/sh\n[ "$1" = "-c" ] || exit 1\necho 2026.11.23\n', { mode: 0o700 }),
+    writeFile(ffmpeg, "#!/bin/sh\necho 'ffmpeg version 7.1'\n", { mode: 0o700 })
+  ]);
+  const output = execFileSync(process.execPath, [
+    "-e", "require('./lib/media-tools').checkMediaTools().then(result => console.log(JSON.stringify(result)))"
+  ], { cwd: dir, env: { ...process.env, YTDLP_PATH: "", IMAGEIO_FFMPEG_EXE: ffmpeg }, encoding: "utf8", timeout: 5000 });
+  assert.deepEqual(JSON.parse(output), { extractor: "2026.11.23", ffmpeg: "7.1" });
 });
 
 test("a ready release finishes an in-flight parse after receiving SIGTERM", { timeout: 10000 }, async (t) => {

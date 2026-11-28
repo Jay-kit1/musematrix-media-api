@@ -46,7 +46,7 @@ Start Command: node server.js
 Health Check Path: /api/health
 ```
 
-构建用 Python 3.11+ 和 pip 22.3+ 将固定版本的提取器装进 `.media-venv`。Render 复用构建缓存里的 wheel，同一依赖版本可离线安装。构建复用系统 FFmpeg，并执行回归测试。新进程确认 yt-dlp 和 FFmpeg 都能运行后才监听端口。收到停机信号后，旧进程最多等待 25 秒让已接收的 HTTP 请求结束。
+构建用 Python 3.11+ 和 pip 22.3+ 将固定版本的提取器装进 `.media-venv`。Render 复用构建缓存里的 wheel，同一依赖版本可离线安装。构建阶段执行 yt-dlp、FFmpeg 及回归测试。新进程监听端口前只检查打包的 Python 模块和 FFmpeg，避免冷启动时加载整套提取器。收到停机信号后，旧进程最多等待 25 秒让已接收的 HTTP 请求结束。
 
 从触发发布开始计时，确认公网 `/api/health` 返回目标 `revision` 及 `ffmpeg: "ready"`，再走一次提取和媒体字节读取。目标是 120 秒内可用。新部署未通过就绪检查时，Render 保持上一版接流。调试部署故障时，先看构建日志，再核对服务设置中的 Build Command 和 Health Check Path。
 
